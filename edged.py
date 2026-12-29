@@ -13,7 +13,7 @@ Two jobs in one process:
                        each, 812x720 on the panel) plus a 120px control
                        column at the right edge that belongs to the shell (no
                        slot can cover it): clock, connected laptop count,
-                       reload, tile picker, unpin with a timed re-pin, desktop
+                       keyboard and mouse charge (batteries.py), reload, tile picker, unpin with a timed re-pin, desktop
                        (close the kiosk, with a timed return). Polls
                        /layout and rebuilds slots when they change.
                        Slots are completely fixed: every page is built for
@@ -21,7 +21,8 @@ Two jobs in one process:
                        slots").
        GET  /layout    {"slots":["<url>", "<url>", "<url>"], "shell":"<hash>",
                         "pinned":bool, "repin_in":seconds|null, "laptops":n,
-                        "kiosk":"running"|"stopped", "restart_in":seconds|null}
+                        "kiosk":"running"|"stopped", "restart_in":seconds|null,
+                        "batteries":[{"kind":"keyboard"|"mouse", "name", "percent":n|null}]}
                        (restart_in is null while running or stopped untimed).
        POST /layout    {"slots":["http://host:port/x", "", "relay://air/"]}
                        sets all slots; fewer than 3 are padded with "".
@@ -124,6 +125,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import batteries
 import edgerelay
 import mcp_tiles
 import updater
@@ -210,6 +212,12 @@ iframe+iframe{border-left:2px solid #1a1a1a}
 .dot{width:8px;height:8px;border-radius:50%;background:#5c6270;display:inline-block;margin-right:5px}
 .dot.live{background:#6fcf97}
 .spacer{flex:1}
+.bat{display:flex;align-items:center;justify-content:center;gap:8px;font-size:20px;line-height:24px;color:#aab0bb;font-variant-numeric:tabular-nums}
+.bat svg{width:28px;height:20px;flex:none}
+.bat span{min-width:48px}
+.bat.low{color:#f5a623}
+.bat.crit{color:#e07b6f}
+.bat.away{color:#5c6270}
 #pin.off{background:#5a3a12;color:#ffd9a0}
 #down{color:#e07b6f}
 #confirm .dur{display:block;margin:14px auto 0;padding:14px 20px}
@@ -237,6 +245,7 @@ iframe+iframe{border-left:2px solid #1a1a1a}
   <div id="col">
     <div class="time" id="t"></div>
     <div style="font-size:13px" id="laptops"><span class="dot"></span><span>0 laptops</span></div>
+    <div id="bats"></div>
     <div class="btn" id="reload"><svg viewBox="0 0 34 22"><path d="M24 6a9 9 0 1 0 2 7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M25 1v6h-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>reload</div>
     <div class="btn" id="tiles"><svg viewBox="0 0 34 22"><path d="M3 3h8v7H3zM13 3h8v7h-8zM23 3h8v7h-8zM3 12h8v7H3zM13 12h8v7h-8z" fill="none" stroke="currentColor" stroke-width="2"/></svg>tiles</div>
     <div class="spacer"></div>
@@ -273,6 +282,19 @@ function drawPin(){
   $('pin').classList.toggle('off', left >= 0);
   $('pinl').textContent = left < 0 ? 'unpin' : left === Infinity ? 're-pin' : 're-pin ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
 }
+const BAT_ICONS = {
+  keyboard: '<rect x="1.5" y="4" width="25" height="13" rx="2"/><path d="M6 8.5h2M11 8.5h2M16 8.5h2M21 8.5h2M8 13h12"/>',
+  mouse: '<rect x="8" y="1.5" width="12" height="17" rx="6"/><path d="M14 5v3.5"/>',
+};
+function drawBatteries(list){
+  $('bats').replaceChildren(...list.filter(b => BAT_ICONS[b.kind]).map(b => {
+    const p = b.percent, d = document.createElement('div');
+    d.className = 'bat' + (p == null ? ' away' : p <= 10 ? ' crit' : p <= 20 ? ' low' : '');
+    d.innerHTML = '<svg viewBox="0 0 28 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' + BAT_ICONS[b.kind] + '</svg><span></span>';
+    d.lastChild.textContent = p == null ? '\u2013' : p + '%';
+    return d;
+  }));
+}
 function apply(j){
   if (shell && j.shell !== shell) { location.reload(); return; }  // edged redeployed with a new shell
   shell = j.shell;
@@ -281,6 +303,7 @@ function apply(j){
   const n = j.laptops || 0;
   $('laptops').firstChild.classList.toggle('live', n > 0);
   $('laptops').lastChild.textContent = n + (n === 1 ? ' laptop' : ' laptops');
+  drawBatteries(j.batteries || []);
   repinAt = j.pinned ? 0 : (j.repin_in == null ? Infinity : Date.now() + j.repin_in * 1000);
   drawPin();
 }
@@ -826,6 +849,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     mcp: mcp_tiles.McpServer
     relay: edgerelay.RelayServer
     updater: updater.Updater
+    batteries = batteries.Batteries(log)  # main() starts it; until then there are no rows
     hitlp: Hitlp = Hitlp()  # main() replaces it; with no EDGED_HITLP_URL it never shows anything
 
     @classmethod
@@ -902,6 +926,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "kiosk": "stopped" if kiosk_stopped else "running",
                 "restart_in": None if not kiosk_stopped or restart_at is None
                 else max(0, round(restart_at - time.monotonic())),
+                "batteries": self.batteries.rows,
             })
         elif path == "/relays":
             self.json(200, self.relay.status())
@@ -1207,6 +1232,7 @@ def main() -> int:
     Handler.mcp = mcp_tiles.McpServer(mcp_tiles.TileRegistry(MCP_TILES_PATH, log), VERSION, log,
                                          Handler.layout, kiosk_platform.screenshot, Handler.picker_tiles)
     Handler.relay = edgerelay.RelayServer(log)
+    Handler.batteries.start()
     Handler.hitlp = Hitlp(os.environ.get("EDGED_HITLP_URL", ""), os.environ.get("EDGED_HITLP_TOKEN", ""), log)
     if Handler.hitlp.url and Handler.hitlp.token:
         threading.Thread(target=Handler.hitlp.listen, daemon=True).start()
