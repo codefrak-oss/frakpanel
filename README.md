@@ -32,7 +32,7 @@ that show whatever that computer knows and take taps.
   exposed and inbound firewalls and VPNs don't matter. Server-sent events,
   streaming and WebSockets pass through.
 - **A control column the tiles can't cover**: clock, connected laptops,
-  reload, a tile picker (tap to choose what goes in each slot), and unpin.
+  the charge of a Bluetooth keyboard and mouse (Windows), reload, a tile picker (tap to choose what goes in each slot), and unpin.
 - **Python standard library only.** No packages on the host or the laptops.
 
 Not affiliated with or endorsed by Corsair. "Xeneon" is their trademark.
@@ -43,6 +43,7 @@ Not affiliated with or endorsed by Corsair. "Xeneon" is their trademark.
 |---|---|---|
 | `edged.py` | panel host | The daemon: shell page and layout API on HTTP 7781, the relay server on TCP 7782, and supervision of the kiosk browser. Its docstring is the API reference. |
 | `kiosk_win.py`, `kiosk_linux.py` | panel host | The platform part of `edged`: launching Chrome and keeping its window on top. |
+| `batteries.py` | panel host | Charge of the keyboard and mouse paired to the host, for the column (Windows; nothing shown elsewhere). |
 | `edgerelay.py` | both | The relay. `edged` imports the server half; a laptop runs it as a client. Its docstring is the protocol reference. |
 | `install-windows.ps1`, `install-linux.sh` | panel host | Install into a per-user folder and start it at logon (Scheduled Task / systemd user unit). |
 | `launcher.py`, `updater.py` | panel host | What the installed copy runs: the launcher keeps `edged` running and rolls back a bad update; the updater (opt-in) fetches new releases. |
